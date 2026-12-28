@@ -33,7 +33,7 @@ const MAX_RECENT_FILES = 12;
 const DEFAULT_SETTINGS: ReaderSettings = {
   theme: "light",
   fontFamily: "sans",
-  fontSize: 16.5,
+  fontSize: 14,
   measure: "medium",
   showSidebar: true,
   showToc: true,
@@ -48,7 +48,10 @@ function loadSettings(): ReaderSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...saved,
-      fontFamily: saved?.typographyVersion === 2 ? saved.fontFamily : DEFAULT_SETTINGS.fontFamily,
+      fontSize: saved?.typographyVersion !== 3 && saved?.fontSize === 16.5
+        ? DEFAULT_SETTINGS.fontSize
+        : saved?.fontSize ?? DEFAULT_SETTINGS.fontSize,
+      fontFamily: saved?.typographyVersion >= 2 ? saved.fontFamily : DEFAULT_SETTINGS.fontFamily,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -104,7 +107,7 @@ export function App() {
     root.dataset.font = settings.fontFamily;
     root.style.setProperty("--reader-font-size", `${settings.fontSize}px`);
     try {
-      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...settings, typographyVersion: 2 }));
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...settings, typographyVersion: 3 }));
     } catch {
       // ignore storage errors
     }

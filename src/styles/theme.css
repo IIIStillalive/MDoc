@@ -8,7 +8,7 @@
   --font-mono: "JetBrains Mono", "Cascadia Code", "Sarasa Mono SC", "SF Mono",
     "Consolas", ui-monospace, monospace;
 
-  --reader-font-size: 16.5px;
+  --reader-font-size: 14px;
   --reader-font-family: var(--font-sans);
   --toolbar-height: 44px;
   --sidebar-left-width: 248px;
@@ -42,7 +42,7 @@
   --bg-hover: rgba(35, 33, 30, 0.055);
   --bg-active: rgba(168, 74, 50, 0.1);
   --bg-code: #f2ede5;
-  --bg-code-inline: rgba(145, 118, 92, 0.13);
+  --bg-code-inline: rgba(45, 49, 54, 0.065);
   --bg-blockquote: rgba(168, 74, 50, 0.045);
   --bg-table-head: #f0ebe2;
   --bg-table-stripe: rgba(35, 33, 30, 0.02);
