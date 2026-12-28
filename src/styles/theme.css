@@ -1,0 +1,124 @@
+:root {
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong",
+    "Georgia", "Iowan Old Style", "Cambria", serif;
+  --font-sans: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  --font-ui: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI",
+    "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Sarasa Mono SC", "SF Mono",
+    "Consolas", ui-monospace, monospace;
+
+  --reader-font-size: 16.5px;
+  --reader-font-family: var(--font-sans);
+  --toolbar-height: 44px;
+  --sidebar-left-width: 248px;
+  --sidebar-right-width: 218px;
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Inline SVG fine rag-paper grain */
+  --paper-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
+}
+
+:root[data-font="serif"] {
+  --reader-font-family: var(--font-serif);
+}
+
+:root[data-font="sans"] {
+  --reader-font-family: var(--font-sans);
+}
+
+/* Light Theme — 温润纸本 (Archival Rag Paper) */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-canvas: #faf8f4;
+  --bg-surface: #f2efe9;
+  --bg-elevated: #fffdf9;
+  --bg-toolbar: rgba(250, 248, 244, 0.88);
+  --bg-hover: rgba(35, 33, 30, 0.055);
+  --bg-active: rgba(168, 74, 50, 0.1);
+  --bg-code: #f2ede5;
+  --bg-code-inline: rgba(145, 118, 92, 0.13);
+  --bg-blockquote: rgba(168, 74, 50, 0.045);
+  --bg-table-head: #f0ebe2;
+  --bg-table-stripe: rgba(35, 33, 30, 0.02);
+
+  --ink-primary: #24211d;
+  --ink-secondary: #5c554c;
+  --ink-muted: #8c8479;
+  --ink-faint: #b3aba0;
+
+  --border-subtle: #e7e0d6;
+  --border-strong: #d5ccc0;
+
+  --accent: #a84a32;
+  --accent-soft: rgba(168, 74, 50, 0.14);
+  --accent-ink: #8f3c26;
+
+  --shadow-popover: 0 12px 32px -8px rgba(35, 33, 30, 0.14),
+    0 2px 6px rgba(35, 33, 30, 0.05);
+  --shadow-overlay: 0 24px 64px -16px rgba(25, 22, 18, 0.35);
+
+  /* Syntax highlighting — warm editorial ink palette */
+  --hl-comment: #8e8579;
+  --hl-keyword: #9e3d28;
+  --hl-string: #3d6b47;
+  --hl-number: #9c5b1e;
+  --hl-title: #2f5675;
+  --hl-type: #7a4c6e;
+  --hl-attr: #6b5b2a;
+  --hl-meta: #756b5e;
+  --hl-addition: #2f6840;
+  --hl-deletion: #a33a2c;
+}
+
+/* Dark Theme — 夜读宣墨 (Warm Charcoal Ink) */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: #181714;
+  --bg-surface: #131210;
+  --bg-elevated: #211f1b;
+  --bg-toolbar: rgba(24, 23, 20, 0.88);
+  --bg-hover: rgba(235, 228, 215, 0.065);
+  --bg-active: rgba(217, 127, 98, 0.14);
+  --bg-code: #1f1d19;
+  --bg-code-inline: rgba(229, 224, 214, 0.09);
+  --bg-blockquote: rgba(217, 127, 98, 0.06);
+  --bg-table-head: #211f1b;
+  --bg-table-stripe: rgba(235, 228, 215, 0.025);
+
+  --ink-primary: #e6e0d5;
+  --ink-secondary: #b0a79a;
+  --ink-muted: #7f776c;
+  --ink-faint: #575148;
+
+  --border-subtle: #2a2722;
+  --border-strong: #3a362f;
+
+  --accent: #d97f62;
+  --accent-soft: rgba(217, 127, 98, 0.18);
+  --accent-ink: #e89b80;
+
+  --shadow-popover: 0 16px 36px -8px rgba(0, 0, 0, 0.55),
+    0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-overlay: 0 28px 72px -16px rgba(0, 0, 0, 0.7);
+
+  /* Syntax highlighting — warm luminous ink on dark charcoal */
+  --hl-comment: #7b7367;
+  --hl-keyword: #e0866b;
+  --hl-string: #94bd8b;
+  --hl-number: #dfb074;
+  --hl-title: #8ab4cf;
+  --hl-type: #c9a1bd;
+  --hl-attr: #d4c082;
+  --hl-meta: #9d9487;
+  --hl-addition: #8fc088;
+  --hl-deletion: #e27e70;
+
+  --paper-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.025'/%3E%3C/svg%3E");
+}

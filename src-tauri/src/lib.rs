@@ -1,0 +1,325 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+const MAX_TEXT_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
+const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
+const MAX_SCAN_DEPTH: usize = 8;
+const MAX_SCAN_FILES: usize = 2000;
+
+const IGNORED_DIRS: &[&str] = &[
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "__pycache__",
+    ".git",
+    ".svn",
+    ".hg",
+    ".vscode",
+    ".idea",
+];
+
+const MARKDOWN_EXTS: &[&str] = &["md", "markdown", "mdx", "mkd", "txt"];
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkdownDocument {
+    pub path: String,
+    pub name: String,
+    pub content: String,
+    pub size: u64,
+    pub modified_ms: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileTreeNode {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub children: Vec<FileTreeNode>,
+    pub file_count: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathInfo {
+    pub path: String,
+    pub exists: bool,
+    pub is_dir: bool,
+    pub is_file: bool,
+}
+
+fn is_markdown_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| {
+            let lower = ext.to_ascii_lowercase();
+            MARKDOWN_EXTS.contains(&lower.as_str())
+        })
+        .unwrap_or(false)
+}
+
+fn should_skip_dir(name: &str) -> bool {
+    name.starts_with('.') || IGNORED_DIRS.contains(&name.to_ascii_lowercase().as_str())
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn scan_dir_recursive(path: &Path, depth: usize, counter: &mut usize) -> Option<FileTreeNode> {
+    if depth > MAX_SCAN_DEPTH || *counter >= MAX_SCAN_FILES {
+        return None;
+    }
+
+    let entries = fs::read_dir(path).ok()?;
+    let mut dirs: Vec<FileTreeNode> = Vec::new();
+    let mut files: Vec<FileTreeNode> = Vec::new();
+
+    for entry in entries.flatten() {
+        if *counter >= MAX_SCAN_FILES {
+            break;
+        }
+        let entry_path = entry.path();
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        let metadata = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+
+        if metadata.is_dir() {
+            if should_skip_dir(&file_name) {
+                continue;
+            }
+            if let Some(child_dir) = scan_dir_recursive(&entry_path, depth + 1, counter) {
+                if child_dir.file_count > 0 {
+                    dirs.push(child_dir);
+                }
+            }
+        } else if metadata.is_file() && is_markdown_file(&entry_path) {
+            *counter += 1;
+            files.push(FileTreeNode {
+                name: file_name,
+                path: entry_path.to_string_lossy().into_owned(),
+                is_dir: false,
+                children: Vec::new(),
+                file_count: 1,
+            });
+        }
+    }
+
+    dirs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    let mut children = dirs;
+    children.extend(files);
+    let file_count: usize = children.iter().map(|c| c.file_count).sum();
+
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+
+    Some(FileTreeNode {
+        name,
+        path: path.to_string_lossy().into_owned(),
+        is_dir: true,
+        children,
+        file_count,
+    })
+}
+
+#[tauri::command]
+fn read_markdown_file(path: String) -> Result<MarkdownDocument, String> {
+    let target = PathBuf::from(&path);
+    if !target.exists() {
+        return Err(format!("文件不存在：{}", path));
+    }
+    let metadata = fs::metadata(&target).map_err(|e| format!("无法读取文件信息：{}", e))?;
+    if !metadata.is_file() {
+        return Err("目标路径不是文件".to_string());
+    }
+    if metadata.len() > MAX_TEXT_BYTES {
+        return Err(format!(
+            "文件过大（{:.1} MB），当前版本支持最大 10 MB 文本文件",
+            metadata.len() as f64 / (1024.0 * 1024.0)
+        ));
+    }
+
+    let content = match fs::read_to_string(&target) {
+        Ok(text) => text,
+        Err(_) => {
+            let bytes = fs::read(&target).map_err(|e| format!("读取文件失败：{}", e))?;
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+    };
+
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.clone());
+
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
+
+    Ok(MarkdownDocument {
+        path: target.to_string_lossy().into_owned(),
+        name,
+        content,
+        size: metadata.len(),
+        modified_ms,
+    })
+}
+
+#[tauri::command]
+fn scan_markdown_folder(path: String) -> Result<FileTreeNode, String> {
+    let target = PathBuf::from(&path);
+    if !target.exists() {
+        return Err(format!("文件夹不存在：{}", path));
+    }
+    if !target.is_dir() {
+        return Err("目标路径不是文件夹".to_string());
+    }
+    let mut counter = 0usize;
+    scan_dir_recursive(&target, 0, &mut counter)
+        .ok_or_else(|| "无法读取该文件夹内容".to_string())
+}
+
+#[tauri::command]
+fn inspect_path(path: String) -> PathInfo {
+    let target = Path::new(&path);
+    let exists = target.exists();
+    let is_dir = exists && target.is_dir();
+    let is_file = exists && target.is_file();
+    PathInfo {
+        path,
+        exists,
+        is_dir,
+        is_file,
+    }
+}
+
+#[tauri::command]
+fn resolve_relative_path(base_file: String, target: String) -> Result<String, String> {
+    let clean = target
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .split('?')
+        .next()
+        .unwrap_or("");
+    if clean.is_empty() {
+        return Err("空路径".to_string());
+    }
+    let decoded = percent_decode(clean);
+    let target_path = Path::new(&decoded);
+    let resolved = if target_path.is_absolute() {
+        target_path.to_path_buf()
+    } else {
+        let base_dir = Path::new(&base_file)
+            .parent()
+            .ok_or_else(|| "无法解析当前文件所在目录".to_string())?;
+        base_dir.join(target_path)
+    };
+
+    let canonical = fs::canonicalize(&resolved).unwrap_or(resolved);
+    // Strip Windows verbatim prefix (\\?\) so paths stay readable in UI
+    let normalized = canonical.to_string_lossy().into_owned();
+    let trimmed = normalized
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&normalized)
+        .to_string();
+    Ok(trimmed)
+}
+
+#[tauri::command]
+fn read_image_data_url(path: String) -> Result<String, String> {
+    let target = PathBuf::from(&path);
+    if !target.exists() || !target.is_file() {
+        return Err("图片文件不存在".to_string());
+    }
+    let ext = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        _ => return Err("不支持的图片格式".to_string()),
+    };
+
+    let metadata = fs::metadata(&target).map_err(|e| format!("读取图片信息失败：{}", e))?;
+    if metadata.len() > MAX_IMAGE_BYTES {
+        return Err("图片超过 10 MB 限制".to_string());
+    }
+
+    let bytes = fs::read(&target).map_err(|e| format!("读取图片失败：{}", e))?;
+    let encoded = STANDARD.encode(bytes);
+    Ok(format!("data:{};base64,{}", mime, encoded))
+}
+
+#[tauri::command]
+fn get_launch_file() -> Option<String> {
+    std::env::args().nth(1).and_then(|arg| {
+        let p = Path::new(&arg);
+        if p.exists() {
+            Some(arg)
+        } else {
+            None
+        }
+    })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            read_markdown_file,
+            scan_markdown_folder,
+            inspect_path,
+            resolve_relative_path,
+            read_image_data_url,
+            get_launch_file,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running MDoc application");
+}
