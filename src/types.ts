@@ -3,6 +3,8 @@ export interface MarkdownDocument {
   name: string;
   content: string;
   size: number;
+  revision?: string;
+  contentHash?: string;
   modifiedMs?: number | null;
   isVirtual?: boolean;
 }

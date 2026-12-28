@@ -53,6 +53,12 @@ export async function readMarkdownFile(path: string): Promise<MarkdownDocument> 
   return invokeTauri<MarkdownDocument>("read_markdown_file", { path });
 }
 
+export function refreshMarkdownFile(path: string, previous: string, verifyHash?: string) {
+  return invokeTauri<MarkdownDocument | null>("refresh_markdown_file", {
+    path, previous, verifyHash,
+  });
+}
+
 export async function scanMarkdownFolder(path: string): Promise<FileTreeNode> {
   return invokeTauri<FileTreeNode>("scan_markdown_folder", { path });
 }

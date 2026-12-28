@@ -13,6 +13,7 @@ import {
   openFileDialog,
   openFolderDialog,
   readMarkdownFile,
+  refreshMarkdownFile,
   resolveRelativePath,
   scanMarkdownFolder,
   subscribeNativeDragDrop,
@@ -91,6 +92,39 @@ export function App() {
   const activeDocRef = useRef<MarkdownDocument | null>(activeDoc);
   activeDocRef.current = activeDoc;
 
+  const openRequest = useRef(0);
+
+  useEffect(() => {
+    if (!activeDoc || activeDoc.isVirtual || !isTauriEnv()) return;
+    let cancelled = false;
+    let checks = 0;
+    const check = async () => {
+      try {
+        // Editors can preserve timestamps even when replacing equal-length text.
+        const next = await refreshMarkdownFile(
+          activeDoc.path,
+          activeDoc.revision ?? "",
+          ++checks % 10 === 0 ? activeDoc.contentHash : undefined
+        );
+        if (cancelled) return;
+        if (next) {
+          // Identity also guards against reopening the same path during a read.
+          setActiveDoc((current) => current === activeDoc ? next : current);
+          return;
+        }
+      } catch {
+        // Verify content on the first successful check after a lock or deletion.
+        checks = 9;
+      }
+      if (!cancelled) timer = window.setTimeout(check, 1000);
+    };
+    let timer = window.setTimeout(check, 1000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeDoc]);
+
   const isZenMode = !settings.showSidebar && !settings.showToc;
 
   const showError = useCallback((message: string) => {
@@ -146,7 +180,9 @@ export function App() {
   const openFilePath = useCallback(
     async (path: string) => {
       try {
+        const request = ++openRequest.current;
         const doc = await readMarkdownFile(path);
+        if (request !== openRequest.current) return;
         setActiveDoc(doc);
         recordRecent(doc);
         setScrollProgress(0);
@@ -161,7 +197,9 @@ export function App() {
   const openFolderPath = useCallback(
     async (path: string, autoOpenFirst = false) => {
       try {
+        const request = autoOpenFirst ? ++openRequest.current : openRequest.current;
         const tree = await scanMarkdownFolder(path);
+        if (autoOpenFirst && request !== openRequest.current) return;
         setFolderTree(tree);
         setSettings((prev) => ({ ...prev, showSidebar: true }));
         if (autoOpenFirst) {
@@ -233,7 +271,9 @@ export function App() {
       const current = activeDocRef.current;
       if (!current || current.isVirtual || !isTauriEnv()) return;
       try {
+        const request = ++openRequest.current;
         const resolved = await resolveRelativePath(current.path, href);
+        if (request !== openRequest.current) return;
         await openFilePath(resolved);
       } catch (err) {
         showError(err instanceof Error ? err.message : String(err));
@@ -243,6 +283,7 @@ export function App() {
   );
 
   const handleOpenSample = useCallback(() => {
+    ++openRequest.current;
     setActiveDoc(WELCOME_SAMPLE_DOC);
     setScrollProgress(0);
     scrollRef.current?.scrollTo({ top: 0 });
@@ -306,9 +347,11 @@ export function App() {
     if (!isTauriEnv()) return;
     (async () => {
       try {
+        const request = openRequest.current;
         const launchPath = await getLaunchFile();
         if (!launchPath) return;
         const info = await inspectPath(launchPath);
+        if (request !== openRequest.current) return;
         if (info.isDir) {
           await openFolderPath(launchPath, true);
         } else if (info.isFile) {
@@ -330,7 +373,9 @@ export function App() {
         const target = paths[0];
         if (!target) return;
         try {
+          const request = ++openRequest.current;
           const info = await inspectPath(target);
+          if (request !== openRequest.current) return;
           if (info.isDir) {
             await openFolderPath(target, true);
           } else if (info.isFile) {

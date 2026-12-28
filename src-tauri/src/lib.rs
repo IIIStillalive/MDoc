@@ -1,6 +1,8 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -32,6 +34,8 @@ pub struct MarkdownDocument {
     pub content: String,
     pub size: u64,
     pub modified_ms: Option<u64>,
+    pub revision: String,
+    pub content_hash: String,
 }
 
 #[derive(Serialize)]
@@ -156,6 +160,51 @@ fn scan_dir_recursive(path: &Path, depth: usize, counter: &mut usize) -> Option<
     })
 }
 
+// Preserve sub-millisecond precision across the JavaScript boundary.
+fn revision(metadata: &fs::Metadata) -> String {
+    format!(
+        "{}:{:?}:{:?}",
+        metadata.len(),
+        metadata.modified().ok(),
+        metadata.created().ok()
+    )
+}
+
+#[tauri::command]
+async fn refresh_markdown_file(
+    path: String,
+    previous: String,
+    verify_hash: Option<String>,
+) -> Result<Option<MarkdownDocument>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
+        if !metadata.is_file() || metadata.len() > MAX_TEXT_BYTES {
+            return Err("文件暂不可读".to_string());
+        }
+        let current = revision(&metadata);
+        if current == previous && verify_hash.is_none() {
+            return Ok(None);
+        }
+
+        // Let truncate/write and rename sequences settle before reading.
+        std::thread::sleep(std::time::Duration::from_millis(180));
+        if revision(&fs::metadata(&path).map_err(|e| e.to_string())?) != current {
+            return Ok(None);
+        }
+        let doc = read_markdown_file(path)?;
+        let after = fs::metadata(&doc.path).map_err(|e| e.to_string())?;
+        if doc.revision != current || revision(&after) != current {
+            return Ok(None);
+        }
+        if current == previous && verify_hash.as_ref() == Some(&doc.content_hash) {
+            return Ok(None);
+        }
+        Ok(Some(doc))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn read_markdown_file(path: String) -> Result<MarkdownDocument, String> {
     let target = PathBuf::from(&path);
@@ -192,12 +241,17 @@ fn read_markdown_file(path: String) -> Result<MarkdownDocument, String> {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64);
 
+    // Only compare fingerprints within the same running build.
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
     Ok(MarkdownDocument {
+        content_hash: hasher.finish().to_string(),
         path: target.to_string_lossy().into_owned(),
         name,
         content,
         size: metadata.len(),
         modified_ms,
+        revision: revision(&metadata),
     })
 }
 
@@ -314,6 +368,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             read_markdown_file,
+            refresh_markdown_file,
             scan_markdown_folder,
             inspect_path,
             resolve_relative_path,

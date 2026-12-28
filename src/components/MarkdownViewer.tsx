@@ -208,11 +208,10 @@ export function MarkdownViewer({
           level: Number(h.tagName.slice(1)),
         }));
       onTocChange(items);
-      onActiveHeadingChange(items[0]?.id ?? null);
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [doc.path, doc.content, onTocChange, onActiveHeadingChange]);
+  }, [doc.path, doc.content, onTocChange]);
 
   // Track active heading while scrolling
   useEffect(() => {
@@ -224,7 +223,7 @@ export function MarkdownViewer({
       const headings = Array.from(
         article.querySelectorAll<HTMLHeadingElement>("h1, h2, h3, h4")
       ).filter((h) => h.id);
-      if (headings.length === 0) return;
+      if (headings.length === 0) return onActiveHeadingChange(null);
 
       const containerTop = container.getBoundingClientRect().top;
       let currentId = headings[0].id;
@@ -238,6 +237,7 @@ export function MarkdownViewer({
       onActiveHeadingChange(currentId);
     };
 
+    handleScroll();
     container.addEventListener("scroll", handleScroll, { passive: true });
     return () => container.removeEventListener("scroll", handleScroll);
   }, [doc.path, doc.content, scrollContainerRef, onActiveHeadingChange]);
