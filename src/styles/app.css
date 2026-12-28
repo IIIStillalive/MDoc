@@ -1433,6 +1433,21 @@ body,
 }
 
 /* Highlight.js Tokens (Harmonized Editorial Palette) */
+.hljs-command,
+.code-block-shell :is(.language-powershell, .language-pwsh, .language-ps1, .language-ps) .hljs-built_in {
+  color: var(--hl-title);
+  font-weight: 600;
+}
+
+.hljs-option,
+.hljs-operator {
+  color: var(--hl-keyword);
+}
+
+.hljs-path {
+  color: var(--hl-string);
+}
+
 .hljs-comment,
 .hljs-quote {
   color: var(--hl-comment);

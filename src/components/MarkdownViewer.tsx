@@ -12,6 +12,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSlug from "rehype-slug";
 import rehypeHighlight from "rehype-highlight";
+import { languages } from "../lib/highlight";
 import { Check, Copy, X } from "lucide-react";
 import type { MarkdownDocument, MeasureWidth, TocItem } from "../types";
 import {
@@ -335,7 +336,7 @@ export function MarkdownViewer({
           remarkPlugins={[remarkGfm]}
           rehypePlugins={[
             rehypeSlug,
-            [rehypeHighlight, { detect: true, ignoreMissing: true }],
+            [rehypeHighlight, { detect: true, languages }],
           ]}
           components={components}
         >
