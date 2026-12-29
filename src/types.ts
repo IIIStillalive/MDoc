@@ -4,6 +4,7 @@ export interface MarkdownDocument {
   content: string;
   size: number;
   revision?: string;
+  editable?: boolean;
   contentHash?: string;
   modifiedMs?: number | null;
   isVirtual?: boolean;

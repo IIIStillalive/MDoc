@@ -29,6 +29,7 @@ import {
 } from "../lib/tauriBridge";
 
 interface MarkdownViewerProps {
+  preview: boolean;
   doc: MarkdownDocument;
   measure: MeasureWidth;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
@@ -178,6 +179,7 @@ export function MarkdownViewer({
   scrollContainerRef,
   onTocChange,
   onActiveHeadingChange,
+  preview,
   onOpenRelativeDoc,
 }: MarkdownViewerProps) {
   const articleRef = useRef<HTMLElement>(null);
@@ -272,6 +274,12 @@ export function MarkdownViewer({
         );
       },
       a({ href, children, ...rest }: ComponentPropsWithoutRef<"a">) {
+        const external = href ? isExternalUrl(href) : false;
+        const relativeDoc = !!href && !external && isMarkdownPath(href.split("#")[0].split("?")[0]);
+        // A default same-window navigation would unload the in-memory draft.
+        if (preview && !external && !relativeDoc && !href?.startsWith("#")) {
+          return <span>{children}</span>;
+        }
         const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
           if (!href) return;
           if (href.startsWith("#")) {
@@ -281,13 +289,12 @@ export function MarkdownViewer({
             el?.scrollIntoView({ behavior: "smooth", block: "start" });
             return;
           }
-          if (!isExternalUrl(href) && isMarkdownPath(href.split("#")[0].split("?")[0])) {
+          if (relativeDoc) {
             e.preventDefault();
             onOpenRelativeDoc(href);
           }
         };
 
-        const external = href ? isExternalUrl(href) : false;
         return (
           <a
             href={href}
@@ -312,7 +319,7 @@ export function MarkdownViewer({
         );
       },
     }),
-    [doc.path, doc.isVirtual, onOpenRelativeDoc]
+    [doc.path, doc.isVirtual, preview, onOpenRelativeDoc]
   );
 
   return (

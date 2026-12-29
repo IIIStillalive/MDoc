@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { Toolbar } from "./components/Toolbar";
 import { FileSidebar } from "./components/FileSidebar";
@@ -14,6 +14,7 @@ import {
   openFolderDialog,
   readMarkdownFile,
   refreshMarkdownFile,
+  saveMarkdownFile,
   resolveRelativePath,
   scanMarkdownFolder,
   subscribeNativeDragDrop,
@@ -93,9 +94,39 @@ export function App() {
   activeDocRef.current = activeDoc;
 
   const openRequest = useRef(0);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [preview, setPreview] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const editing = draft !== null && !preview;
+  const source = useMemo(
+    () => activeDoc?.content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n") ?? "",
+    [activeDoc]
+  );
+  const dirty = draft !== null && draft !== source;
+  const session = useRef({ dirty, saving, editing: draft !== null });
+  session.current = { dirty, saving, editing: draft !== null };
+
+  const canLeave = useCallback(() => !session.current.saving &&
+    (!session.current.dirty || window.confirm("有未保存的修改。确定放弃修改？")), []);
+
+  const leaveEditor = useCallback(() => {
+    if (!canLeave()) return false;
+    setDraft(null);
+    setPreview(false);
+    return true;
+  }, [canLeave]);
 
   useEffect(() => {
-    if (!activeDoc || activeDoc.isVirtual || !isTauriEnv()) return;
+    if (!isTauriEnv()) return;
+    const listener = import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
+      getCurrentWindow().onCloseRequested(event => {
+        if (!canLeave()) event.preventDefault();
+      }));
+    return () => { void listener.then(unlisten => unlisten()); };
+  }, [canLeave]);
+
+  useEffect(() => {
+    if (draft !== null || !activeDoc || activeDoc.isVirtual || !isTauriEnv()) return;
     let cancelled = false;
     let checks = 0;
     const check = async () => {
@@ -106,7 +137,7 @@ export function App() {
           activeDoc.revision ?? "",
           ++checks % 10 === 0 ? activeDoc.contentHash : undefined
         );
-        if (cancelled) return;
+        if (cancelled || session.current.editing) return;
         if (next) {
           // Identity also guards against reopening the same path during a read.
           setActiveDoc((current) => current === activeDoc ? next : current);
@@ -123,7 +154,7 @@ export function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeDoc]);
+  }, [activeDoc, draft !== null]);
 
   const isZenMode = !settings.showSidebar && !settings.showToc;
 
@@ -133,6 +164,24 @@ export function App() {
       setErrorToast((curr) => (curr === message ? null : curr));
     }, 3800);
   }, []);
+
+  const save = useCallback(async () => {
+    if (!activeDoc?.editable || draft === null || !dirty || session.current.saving) return;
+    ++openRequest.current;
+    session.current.saving = true;
+    setSaving(true);
+    try {
+      const content = await saveMarkdownFile(activeDoc, draft);
+      setActiveDoc({ ...activeDoc, content, revision: undefined, contentHash: undefined,
+        size: new TextEncoder().encode(content).length, modifiedMs: Date.now() });
+      setDraft(null);
+      setPreview(false);
+    } catch (err) {
+      showError(String(err));
+    } finally {
+      setSaving(false);
+    }
+  }, [activeDoc, draft, dirty, showError]);
 
   // Persist settings & apply theme / typography CSS vars on root
   useEffect(() => {
@@ -160,7 +209,8 @@ export function App() {
     document.title = activeDoc
       ? `${activeDoc.name.replace(/\.(md|markdown|mdx|mkd)$/i, "")} — MDoc`
       : "MDoc — 轻量级 Markdown 阅读器";
-  }, [activeDoc]);
+    if (dirty) document.title = "* " + document.title;
+  }, [activeDoc, dirty]);
 
   const updateSettings = useCallback((partial: Partial<ReaderSettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
@@ -180,9 +230,11 @@ export function App() {
   const openFilePath = useCallback(
     async (path: string) => {
       try {
+        if (session.current.saving) return;
         const request = ++openRequest.current;
         const doc = await readMarkdownFile(path);
         if (request !== openRequest.current) return;
+        if (!leaveEditor()) return;
         setActiveDoc(doc);
         recordRecent(doc);
         setScrollProgress(0);
@@ -191,7 +243,7 @@ export function App() {
         showError(err instanceof Error ? err.message : String(err));
       }
     },
-    [recordRecent, showError]
+    [leaveEditor, recordRecent, showError]
   );
 
   const openFolderPath = useCallback(
@@ -284,10 +336,11 @@ export function App() {
 
   const handleOpenSample = useCallback(() => {
     ++openRequest.current;
+    if (!leaveEditor()) return;
     setActiveDoc(WELCOME_SAMPLE_DOC);
     setScrollProgress(0);
     scrollRef.current?.scrollTo({ top: 0 });
-  }, []);
+  }, [leaveEditor]);
 
   const handleToggleZen = useCallback(() => {
     if (isZenMode) {
@@ -340,7 +393,7 @@ export function App() {
       el.removeEventListener("scroll", updateProgress);
       window.removeEventListener("resize", updateProgress);
     };
-  }, [activeDoc, settings.fontSize, settings.measure]);
+  }, [activeDoc, editing, settings.fontSize, settings.measure]);
 
   // Launch CLI argument (e.g. open with MDoc)
   useEffect(() => {
@@ -365,8 +418,7 @@ export function App() {
 
   // Native drag-and-drop (Tauri)
   useEffect(() => {
-    let cleanup: (() => void) | undefined;
-    subscribeNativeDragDrop({
+    const listener = subscribeNativeDragDrop({
       onEnter: () => setIsDragging(true),
       onLeave: () => setIsDragging(false),
       onDrop: async (paths) => {
@@ -388,12 +440,8 @@ export function App() {
           showError(err instanceof Error ? err.message : String(err));
         }
       },
-    }).then((fn) => {
-      cleanup = fn;
     });
-    return () => {
-      cleanup?.();
-    };
+    return () => { void listener.then(unlisten => unlisten()); };
   }, [openFilePath, openFolderPath, showError]);
 
   // Browser HTML5 drag-and-drop fallback (for `vite dev` preview)
@@ -437,10 +485,17 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
+      if (session.current.dirty && (e.key === "F5" || (mod && e.key.toLowerCase() === "r"))) {
+        e.preventDefault();
+        return;
+      }
       if (!mod) return;
       const key = e.key.toLowerCase();
 
-      if (key === "o" && !e.shiftKey && !e.altKey) {
+      if (key === "s") {
+        e.preventDefault();
+        void save();
+      } else if (key === "o" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         handleOpenFile();
       } else if (key === "o" && e.shiftKey && !e.altKey) {
@@ -478,6 +533,7 @@ export function App() {
     handleOpenFile,
     handleOpenFolder,
     handleToggleZen,
+    save,
     settings,
     updateSettings,
   ]);
@@ -494,6 +550,26 @@ export function App() {
 
       <Toolbar
         activeDoc={activeDoc}
+        editor={activeDoc?.editable && (
+          <>
+            {dirty && <span className="dirty">未保存</span>}
+            <button className="text-btn" disabled={saving} onClick={() => {
+              if (draft === null) {
+                ++openRequest.current;
+                // Keep the snapshot used to initialize the draft even if a refresh is queued.
+                setActiveDoc(activeDoc);
+                setDraft(source);
+              } else setPreview(!preview);
+            }}>{draft === null ? "编辑" : preview ? "继续编辑" : "预览"}</button>
+            {draft !== null && <>
+              <button className="text-btn save-btn" disabled={!dirty || saving} onClick={save}
+                title="保存 (Ctrl+S)">{saving ? "保存中" : "保存"}</button>
+              <button className="text-btn" disabled={saving} onClick={leaveEditor}>
+                {dirty ? "放弃" : "退出"}
+              </button>
+            </>}
+          </>
+        )}
         folderName={folderTree?.name ?? null}
         settings={settings}
         hasToc={tocItems.length > 0}
@@ -536,9 +612,14 @@ export function App() {
         />
 
         <main className="reader-viewport" ref={scrollRef}>
-          {activeDoc ? (
+          {editing ? (
+            <textarea className="source-editor" aria-label="Markdown 源码" autoFocus
+              spellCheck={false} readOnly={saving} value={draft}
+              onChange={event => setDraft(event.target.value)} />
+          ) : activeDoc ? (
             <MarkdownViewer
-              doc={activeDoc}
+              preview={preview}
+              doc={preview && draft !== null ? { ...activeDoc, content: draft } : activeDoc}
               measure={settings.measure}
               scrollContainerRef={scrollRef}
               onTocChange={setTocItems}
@@ -557,7 +638,7 @@ export function App() {
         </main>
 
         <TocPanel
-          visible={settings.showToc && activeDoc !== null}
+          visible={!editing && settings.showToc && activeDoc !== null}
           items={tocItems}
           activeId={activeHeadingId}
           onSelectHeading={handleSelectHeading}

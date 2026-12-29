@@ -84,6 +84,35 @@ body,
   z-index: 30;
 }
 
+.toolbar:has(.save-btn) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.dirty {
+  color: var(--accent-ink);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.text-btn:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.source-editor {
+  display: block;
+  margin: auto;
+  width: min(100%, 84ch);
+  height: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font: var(--reader-font-size)/1.8 var(--font-mono);
+  tab-size: 4;
+}
+
 .toolbar-group {
   display: flex;
   align-items: center;

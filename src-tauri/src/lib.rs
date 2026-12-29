@@ -35,6 +35,7 @@ pub struct MarkdownDocument {
     pub size: u64,
     pub modified_ms: Option<u64>,
     pub revision: String,
+    pub editable: bool,
     pub content_hash: String,
 }
 
@@ -222,9 +223,11 @@ fn read_markdown_file(path: String) -> Result<MarkdownDocument, String> {
         ));
     }
 
+    let mut editable = is_markdown_file(&target);
     let content = match fs::read_to_string(&target) {
         Ok(text) => text,
         Err(_) => {
+            editable = false;
             let bytes = fs::read(&target).map_err(|e| format!("读取文件失败：{}", e))?;
             String::from_utf8_lossy(&bytes).into_owned()
         }
@@ -245,6 +248,7 @@ fn read_markdown_file(path: String) -> Result<MarkdownDocument, String> {
     let mut hasher = DefaultHasher::new();
     content.hash(&mut hasher);
     Ok(MarkdownDocument {
+        editable: editable && !content.contains('\0'),
         content_hash: hasher.finish().to_string(),
         path: target.to_string_lossy().into_owned(),
         name,
@@ -253,6 +257,82 @@ fn read_markdown_file(path: String) -> Result<MarkdownDocument, String> {
         modified_ms,
         revision: revision(&metadata),
     })
+}
+
+#[tauri::command]
+async fn save_markdown_file(path: String, original: String, draft: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || save(Path::new(&path), &original, &draft))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn save(target: &Path, original: &str, draft: &str) -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    if !is_markdown_file(target) || draft.contains('\0') || original.contains('\0') {
+        return Err("仅支持 UTF-8 文本文档".into());
+    }
+    let body = draft.replace("\r\n", "\n").replace('\r', "\n");
+    let newline = match original.find(['\r', '\n']) {
+        Some(i) if original[i..].starts_with("\r\n") => "\r\n",
+        Some(i) if original[i..].starts_with('\r') => "\r",
+        _ => "\n",
+    };
+    let bom = if original.starts_with('\u{feff}') {
+        "\u{feff}"
+    } else {
+        ""
+    };
+    let output = format!("{bom}{}", body.replace('\n', newline));
+    if output.len() as u64 > MAX_TEXT_BYTES {
+        return Err("保存失败，文件超过 10 MB".into());
+    }
+    let conflict = "原文件已修改、删除或不可写。草稿已保留，请复制草稿后重新打开文件。";
+    let meta = fs::symlink_metadata(target).map_err(|_| conflict)?;
+    if !meta.is_file() || meta.permissions().readonly() || meta.len() != original.len() as u64 {
+        return Err(conflict.into());
+    }
+    let temp = target.with_file_name(format!(
+        ".mdoc-{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = fs::File::create_new(&temp).map_err(|e| format!("无法创建临时文件：{e}"))?;
+    let temp_path = &temp;
+    let result = (move || -> Result<String, String> {
+        file.write_all(output.as_bytes())
+            .and_then(|_| file.sync_all())
+            .map_err(|e| e.to_string())?;
+        drop(file);
+        // Deny concurrent in-place writes while checking, but allow Windows rename.
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(1 | 4); // FILE_SHARE_READ | FILE_SHARE_DELETE
+        }
+        let guard = options.open(target).map_err(|_| conflict)?;
+        let mut current = Vec::new();
+        (&guard)
+            .take(MAX_TEXT_BYTES + 1)
+            .read_to_end(&mut current)
+            .map_err(|_| conflict)?;
+        let latest = fs::symlink_metadata(target).map_err(|_| conflict)?;
+        if current != original.as_bytes()
+            || !latest.is_file()
+            || revision(&latest) != revision(&guard.metadata().map_err(|_| conflict)?)
+        {
+            return Err(conflict.into());
+        }
+        fs::rename(temp_path, target).map_err(|e| format!("保存失败：{e}"))?;
+        Ok(output)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
 }
 
 #[tauri::command]
@@ -368,6 +448,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             read_markdown_file,
+            save_markdown_file,
             refresh_markdown_file,
             scan_markdown_folder,
             inspect_path,

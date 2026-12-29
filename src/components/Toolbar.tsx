@@ -20,6 +20,7 @@ import type {
 } from "../types";
 
 interface ToolbarProps {
+  editor: React.ReactNode;
   activeDoc: MarkdownDocument | null;
   folderName: string | null;
   settings: ReaderSettings;
@@ -42,6 +43,7 @@ const MEASURE_OPTIONS: { value: MeasureWidth; label: string }[] = [
 ];
 
 export function Toolbar({
+  editor,
   activeDoc,
   folderName,
   settings,
@@ -145,6 +147,7 @@ export function Toolbar({
       </div>
 
       <div className="toolbar-group toolbar-right">
+        {editor}
         <div className="popover-anchor" ref={popoverRef}>
           <button
             type="button"
